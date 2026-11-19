@@ -1,0 +1,40 @@
+# 5단계: Cloudflare Tunnel 커넥터
+# 왜: 온프렘은 공인 IP가 없어서 Cloudflare가 직접 들어올 수 없음.
+#     cloudflared가 온프렘 → Cloudflare 로 먼저 연결을 맺어 두면, 장애 때 그 연결로 사용자 요청이 들어옴.
+#
+# 적용 방법:
+#   kubectl create namespace cloudflare
+#   kubectl create secret generic cf-tunnel -n cloudflare --from-literal=token="$CF_TUNNEL_TOKEN"
+#   kubectl apply -f 05-cloudflared.yaml
+#
+# Cloudflare 대시보드 > Tunnels > Public Hostname 에서 서비스 주소를
+#   http://<TRAEFIK_VIP>:80   (MetalLB가 Traefik에 준 VIP)
+# 로 지정한다. → Cloudflare → cloudflared → MetalLB VIP → Traefik → 쿠폰 앱
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: cloudflare
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cloudflared }
+  template:
+    metadata:
+      labels: { app: cloudflared }
+    spec:
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:latest
+          args: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef: { name: cf-tunnel, key: token }
+          livenessProbe:
+            httpGet: { path: /ready, port: 2000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }

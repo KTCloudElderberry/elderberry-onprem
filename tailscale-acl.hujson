@@ -1,0 +1,35 @@
+// Tailscale 관리 콘솔 > Access controls 에 넣을 정책 (기본 전체 허용 → 필요한 것만 허용)
+// 태그는 각 노드에서 tailscale up --advertise-tags=tag:onprem 처럼 붙인다
+{
+  "tagOwners": {
+    "tag:onprem": ["autogroup:admin"],
+    "tag:aws":    ["autogroup:admin"],
+    "tag:kt":     ["autogroup:admin"]
+  },
+  "acls": [
+    // 1) DB 복제: 온프렘 → AWS VPC 의 PostgreSQL (온프렘이 Primary에 접속해 WAL을 받아 감)
+    {"action": "accept", "src": ["tag:onprem"], "dst": ["<AWS_VPC_CIDR>:5432"]},
+
+    // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (온프렘이 Primary가 됐을 때 역복제)
+    {"action": "accept", "src": ["tag:aws"], "dst": ["<ONPREM_LAN_CIDR>:5432"]},
+
+    // 3) 모니터링: KT Prometheus → 온프렘 node_exporter(9100), Traefik VIP 헬스체크(80)
+    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:9100", "<ONPREM_LAN_CIDR>:80"]},
+
+    // 4) 승격·배포: KT Control VM / Argo VM → 온프렘 k3s API
+    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:6443"]},
+
+    // 5) 모니터링: KT → AWS VPC (exporter 포트는 AWS 담당과 맞춰 수정)
+    {"action": "accept", "src": ["tag:kt"], "dst": ["<AWS_VPC_CIDR>:9100,9090,80,443"]},
+
+    // 6) 관리자 SSH: 팀원 계정 → 모든 서버 22
+    {"action": "accept", "src": ["autogroup:member"], "dst": ["tag:onprem:22", "tag:aws:22", "tag:kt:22"]}
+  ],
+  // subnet route 자동 승인 (콘솔에서 매번 승인하지 않아도 됨)
+  "autoApprovers": {
+    "routes": {
+      "<ONPREM_LAN_CIDR>": ["tag:onprem"],
+      "<AWS_VPC_CIDR>":    ["tag:aws"]
+    }
+  }
+}

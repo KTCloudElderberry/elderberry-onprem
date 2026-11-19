@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coupon-app
+  namespace: coupon
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: coupon-app }
+  template:
+    metadata:
+      labels: { app: coupon-app }
+    spec:
+      imagePullSecrets:
+      - name: ghcr-pull
+      containers:
+      - name: app
+        image: ghcr.io/ktcloudelderberry/coupon-app:528a705
+        ports:
+        - containerPort: 8000
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef: { name: coupon-db-app, key: uri }
+        - name: SITE_NAME
+          value: onprem
+        readinessProbe:
+          httpGet: { path: /readyz, port: 8000 }
+        livenessProbe:
+          httpGet: { path: /healthz, port: 8000 }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coupon-app
+  namespace: coupon
+spec:
+  selector: { app: coupon-app }
+  ports:
+  - port: 80
+    targetPort: 8000
