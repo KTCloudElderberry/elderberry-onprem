@@ -47,7 +47,7 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 | 1 | `01-tailscale.sh` | VM을 tailnet에 붙이고 LAN 대역 광고 | ✅ 완료 (11/17) |
 | 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ✅ 11/23 적용 (ServiceLB 유지, tls-san에 Tailscale IP·이름 추가) |
 | 3 | ~~`03-metallb.sh`~~ | — | 삭제 (11/17 MetalLB 제외 결정) |
-| 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ⏳ AWS DB 접속 경로 확정(보류 중) + 인증서 2개 |
+| 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ⏳ 경로 확인 완료(Operator 프록시 `100.106.150.81:5432` 연결 OK, 11/23) · AWS 이미지 태그 + 인증서 2개 대기 |
 | 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ⏳ Cloudflare 터널 생성 |
 | 6 | `06-verify.sh` | 전체 점검 (복제 지연 포함) | — |
 | - | `tailscale-acl.hujson` | 필요한 포트만 허용 + 경로 자동 승인 | ⏳ `<AWS_VPC_CIDR>`=`10.10.0.0/16`, `<ONPREM_LAN_CIDR>`=`192.168.120.0/24` 채워 콘솔에 적용 |
@@ -68,7 +68,7 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 
 **AWS 담당 (`elderberry-aws`)**
 1. `bootstrap-cluster.sh`에 **AWS Load Balancer Controller 설치** 추가 (DB 생성 전). IAM 권한(Pod Identity)은 `eks.tf`에 이미 있음
-2. (보류) 온프렘이 AWS DB에 닿을 고정 주소 방식 — 내부 NLB 안은 보류, 방식 확정 후 요청
+2. ✅ DB 접속 경로: Tailscale Operator 프록시(`aws-coupon-db`)로 확정 — 내부 NLB·Load Balancer Controller 불필요
 3. `20-cluster.yaml`에 `imageName` 지정 (PostgreSQL 버전 고정) + 현재 `status.image` 값 공유
 4. 복제 인증서 Secret 2개 전달: `coupon-db-ca`, `coupon-db-replication`
 5. 복제·부하 테스트 하는 날은 `destroy` 하지 않기

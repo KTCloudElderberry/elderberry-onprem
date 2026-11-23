@@ -4,10 +4,10 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: coupon-db-onprem
-  namespace: db
+  namespace: database               # AWS와 같은 네임스페이스 이름
 spec:
   instances: 1                      # 노트북 VM 1대라 1개 (고가용성은 AWS 쪽이 담당)
-  imageName: __PG_IMAGE__           # AWS와 같은 PostgreSQL 메이저 버전 필수
+  imageName: __PG_IMAGE__           # AWS status.image 와 태그까지 동일하게
 
   storage:
     storageClass: local-path        # k3s 기본 스토리지 (VM 디스크에 저장)
@@ -27,10 +27,10 @@ spec:
   externalClusters:
     - name: aws-primary
       connectionParameters:
-        host: __AWS_PG_HOST__       # Tailscale 경유로 닿는 AWS 내부 NLB 주소
+        host: __AWS_PG_HOST__       # Tailscale Operator 프록시(aws-coupon-db) 주소
         user: streaming_replica     # CNPG가 자동으로 만드는 복제 전용 사용자
         dbname: postgres
-        # NLB 주소는 AWS 인증서의 이름 목록에 없어서 verify-full은 실패함
+        # 프록시 주소는 AWS DB 인증서의 이름 목록에 없어서 verify-full은 실패함
         # → CA 검증만 하는 verify-ca 사용 (암호화와 상대 서버 확인은 유지)
         sslmode: verify-ca
       sslKey:
@@ -43,4 +43,4 @@ spec:
         name: __AWS_PG_CLUSTER__-ca
         key: ca.crt
 
-  # 앱이 승격 후 접속할 서비스: coupon-db-onprem-rw.db.svc (CNPG가 자동 생성)
+  # 앱이 승격 후 접속할 서비스: coupon-db-onprem-rw.database.svc (CNPG가 자동 생성)
