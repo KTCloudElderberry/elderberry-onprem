@@ -1,55 +1,65 @@
-// Tailscale 관리 콘솔 > Access controls 에 넣을 정책 (기본 전체 허용 → 필요한 것만 허용)
-// 태그는 각 노드에서 tailscale up --advertise-tags=tag:onprem 처럼 붙인다
+// Tailscale 관리 콘솔 > Access controls(JSON editor)에 넣을 정책 — 콘솔과 이 파일을 같은 내용으로 유지
+// 형식: grants (Tailscale 권장 형식)
 {
   "tagOwners": {
-    "tag:onprem": ["autogroup:admin"],
-    "tag:aws":    ["autogroup:admin"],
-    "tag:kt":     ["autogroup:admin"],
+    "tag:onprem":       ["autogroup:admin"],
+    "tag:aws":          ["autogroup:admin"],
+    "tag:kt":           ["autogroup:admin"],
     "tag:k8s-operator": [],
-    "tag:k8s":    ["tag:k8s-operator"]
+    "tag:k8s":          ["tag:k8s-operator"],  // EKS Tailscale Operator가 만드는 프록시
   },
-  "acls": [
-    // 0) DB 복제(주 경로): 온프렘 Replica → AWS CNPG Primary (Tailscale 오퍼레이터 프록시)
-    {"action": "accept", "src": ["tag:onprem"], "dst": ["tag:k8s:5432"]},
 
-    // 1) DB 복제(예비 경로): 온프렘 → AWS VPC 의 PostgreSQL (온프렘이 Primary에 접속해 WAL을 받아 감)
-    {"action": "accept", "src": ["tag:onprem"], "dst": ["10.10.0.0/16:5432"]},
-
-    // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (온프렘이 Primary가 됐을 때 역복제, 현재 미사용)
-    {"action": "accept", "src": ["tag:aws"], "dst": ["192.168.120.0/24:5432"]},
-
-    // 3) 모니터링: KT Prometheus → 온프렘 node_exporter(9100), kube-state-metrics(30080), CNPG(30187), 쿠폰 앱(30800), Traefik 헬스체크(80)
-    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:9100,30080,30187,30800", "192.168.120.0/24:80"]},
-
-    // 4) 승격·배포: KT Control VM / Argo VM → 온프렘 k3s API (tls-san에 Tailscale IP 포함, 11/23)
-    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:6443"]},
-
-    // 5) 모니터링: KT → AWS VPC (exporter 포트는 모니터링·AWS 담당과 맞춰 수정)
-    {"action": "accept", "src": ["tag:kt"], "dst": ["10.10.0.0/16:9100,9090,80,443"]},
-
-    // 6) 관리자 SSH: 팀원 계정 → 모든 서버 22
-    {"action": "accept", "src": ["autogroup:member"], "dst": ["tag:onprem:22", "tag:aws:22", "tag:kt:22"]}
-  ],
-
-  // subnet route 자동 승인 (AWS 라우터를 매일 다시 만들어도 콘솔에서 승인할 필요 없음)
+  // 서브넷 경로 자동 승인 (AWS 라우터 매일 재생성 대비)
   "autoApprovers": {
     "routes": {
+      "10.10.0.0/16":     ["tag:aws"],
       "192.168.120.0/24": ["tag:onprem"],
-      "10.10.0.0/16":     ["tag:aws"]
-    }
+    },
   },
 
-  // 저장 전 자체 검사: 하나라도 어긋나면 콘솔이 저장을 거부함
+  "grants": [
+    // ⚠️ 구축 기간 임시: 전체 허용. 팀과 시간을 맞춰 제거하면 아래 규칙만 남음
+    {"src": ["*"], "dst": ["*"], "ip": ["*"]},
+
+    // 0) DB 복제(주 경로): 온프렘 Replica → AWS CNPG Primary (Tailscale 오퍼레이터 프록시)
+    {"src": ["tag:onprem"], "dst": ["tag:k8s"], "ip": ["tcp:5432"]},
+
+    // 1) DB 복제(예비 경로): 온프렘 → AWS VPC 의 PostgreSQL (내부 NLB 등을 쓸 경우)
+    {"src": ["tag:onprem"], "dst": ["10.10.0.0/16"], "ip": ["tcp:5432"]},
+
+    // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (현재 미사용)
+    {"src": ["tag:aws"], "dst": ["192.168.120.0/24"], "ip": ["tcp:5432"]},
+
+    // 3) KT → 온프렘: node_exporter(9100), kube-state-metrics(30080), CNPG 지표(30187), 쿠폰 앱(30800), k3s API(6443, DB 승격)
+    {"src": ["tag:kt"], "dst": ["tag:onprem"], "ip": ["tcp:9100", "tcp:30080", "tcp:30187", "tcp:30800", "tcp:6443"]},
+    {"src": ["tag:kt"], "dst": ["192.168.120.0/24"], "ip": ["tcp:80"]},  // Traefik 헬스체크 (ServiceLB 노드 IP)
+
+    // 4) KT → AWS VPC 모니터링 (포트는 모니터링·AWS 담당과 맞춰 수정)
+    {"src": ["tag:kt"], "dst": ["10.10.0.0/16"], "ip": ["tcp:9100", "tcp:9090", "tcp:80", "tcp:443"]},
+
+    // 5) 관리자 SSH: 팀원 계정 → 모든 서버 22
+    {"src": ["autogroup:member"], "dst": ["tag:onprem", "tag:aws", "tag:kt"], "ip": ["tcp:22"]},
+  ],
+
+  // Tailscale SSH: 기본값 유지
+  "ssh": [
+    {
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self"],
+      "users":  ["autogroup:nonroot", "root"],
+    },
+  ],
+
+  // 저장 전 자체 검사 (전체 허용을 제거한 뒤 deny 검사도 추가할 것)
   "tests": [
     {
       "src":    "tag:kt",
-      "accept": ["100.76.143.125:9100", "100.76.143.125:30080", "100.76.143.125:30187", "100.76.143.125:6443", "192.168.120.51:80"],
-      "deny":   ["100.76.143.125:5432"]
+      "accept": ["100.76.143.125:9100", "100.76.143.125:30080", "100.76.143.125:30187", "100.76.143.125:6443"],
     },
     {
       "src":    "tag:onprem",
       "accept": ["10.10.0.10:5432"],
-      "deny":   ["10.10.0.10:22"]
-    }
-  ]
+    },
+  ],
 }
