@@ -48,7 +48,7 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 | 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ✅ 11/23 적용 (ServiceLB 유지, tls-san에 Tailscale IP·이름 추가) |
 | 3 | ~~`03-metallb.sh`~~ | — | 삭제 (11/17 MetalLB 제외 결정) |
 | 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ✅ 11/23 복제 성공 (pg_basebackup 약 17초, streaming 확인, 이미지 18.7-system-trixie) |
-| 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ⏳ Cloudflare 터널 생성 |
+| 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ✅ 11/23 터널 `elderberry-onprem` 연결 (커넥터 2개, `onprem.elderberry-coupon.com` → 쿠폰 앱 200 확인) |
 | 6 | `06-verify.sh` | 전체 점검 (복제 지연 포함) | — |
 | - | `tailscale-acl.hujson` | 필요한 포트만 허용 + 경로 자동 승인 | ⏳ `<AWS_VPC_CIDR>`=`10.10.0.0/16`, `<ONPREM_LAN_CIDR>`=`192.168.120.0/24` 채워 콘솔에 적용 |
 | - | `k8s/app/coupon-app.yaml` | 쿠폰 앱 Deployment/Service | 온프렘 배포용 |

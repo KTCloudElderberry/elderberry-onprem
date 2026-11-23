@@ -1,22 +1,23 @@
-# 5단계: Cloudflare Tunnel 커넥터
+# 5단계: Cloudflare Tunnel 커넥터 (Cloudflare 터널 이름: elderberry-onprem)
 # 왜: 온프렘은 공인 IP가 없어서 Cloudflare가 직접 들어올 수 없음.
 #     cloudflared가 온프렘 → Cloudflare 로 먼저 연결을 맺어 두면, 장애 때 그 연결로 사용자 요청이 들어옴.
 #
+# 경로: 사용자 → Cloudflare → cloudflared(이 Pod) → 쿠폰 앱 Service (MetalLB·Traefik 거치지 않음, 11/17 결정)
+#
 # 적용 방법:
-#   kubectl create namespace cloudflare
-#   kubectl create secret generic cf-tunnel -n cloudflare --from-literal=token="$CF_TUNNEL_TOKEN"
+#   read -rs CF_TOKEN   # Cloudflare 대시보드 > Tunnels > elderberry-onprem 의 토큰 (화면·기록에 남지 않음)
+#   kubectl -n coupon create secret generic cloudflared-token --from-literal=token="$CF_TOKEN"; unset CF_TOKEN
 #   kubectl apply -f 05-cloudflared.yaml
 #
-# Cloudflare 대시보드 > Tunnels > Public Hostname 에서 서비스 주소를
-#   http://<TRAEFIK_VIP>:80   (MetalLB가 Traefik에 준 VIP)
-# 로 지정한다. → Cloudflare → cloudflared → MetalLB VIP → Traefik → 쿠폰 앱
+# Cloudflare 대시보드 > Tunnels > elderberry-onprem > Public Hostname:
+#   경로(게시된 애플리케이션): onprem.elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: cloudflared
-  namespace: cloudflare
+  namespace: coupon
 spec:
-  replicas: 1
+  replicas: 2                       # 같은 토큰으로 커넥터 2개 → 하나가 재시작돼도 터널 유지
   selector:
     matchLabels: { app: cloudflared }
   template:
@@ -25,15 +26,19 @@ spec:
     spec:
       containers:
         - name: cloudflared
-          image: cloudflare/cloudflared:latest
+          image: cloudflare/cloudflared:2026.11.1   # 버전 고정 (latest 금지)
           args: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
           env:
             - name: TUNNEL_TOKEN
               valueFrom:
-                secretKeyRef: { name: cf-tunnel, key: token }
+                secretKeyRef: { name: cloudflared-token, key: token }
           livenessProbe:
             httpGet: { path: /ready, port: 2000 }
             initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /ready, port: 2000 }
+            initialDelaySeconds: 5
             periodSeconds: 10
           resources:
             requests: { cpu: 50m, memory: 64Mi }
