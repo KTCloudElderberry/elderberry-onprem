@@ -13,8 +13,8 @@
     // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (온프렘이 Primary가 됐을 때 역복제, 현재 미사용)
     {"action": "accept", "src": ["tag:aws"], "dst": ["192.168.120.0/24:5432"]},
 
-    // 3) 모니터링: KT Prometheus → 온프렘 node_exporter(9100), Traefik 헬스체크(80, ServiceLB 노드 IP)
-    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:9100", "192.168.120.0/24:80"]},
+    // 3) 모니터링: KT Prometheus → 온프렘 node_exporter(9100), kube-state-metrics(30080), CNPG(30187), 쿠폰 앱(30800), Traefik 헬스체크(80)
+    {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:9100,30080,30187,30800", "192.168.120.0/24:80"]},
 
     // 4) 승격·배포: KT Control VM / Argo VM → 온프렘 k3s API (tls-san에 Tailscale IP 포함, 11/23)
     {"action": "accept", "src": ["tag:kt"], "dst": ["tag:onprem:6443"]},
@@ -38,7 +38,7 @@
   "tests": [
     {
       "src":    "tag:kt",
-      "accept": ["100.76.143.125:9100", "100.76.143.125:6443", "192.168.120.51:80"],
+      "accept": ["100.76.143.125:9100", "100.76.143.125:30080", "100.76.143.125:30187", "100.76.143.125:6443", "192.168.120.51:80"],
       "deny":   ["100.76.143.125:5432"]
     },
     {

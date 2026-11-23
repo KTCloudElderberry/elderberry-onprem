@@ -13,7 +13,7 @@ AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대
 [평소]
   사용자 → Cloudflare → AWS ALB → EKS 쿠폰 앱
   AWS CNPG Primary(coupon-db) ─(접속 경로 확정 중 → aws-router → Tailscale)─▶ 온프렘 CNPG replica  (스트리밍 복제)
-  KT 모니터링 ─(Tailscale)─▶ 온프렘 node_exporter:9100
+  KT 모니터링 ─(Tailscale)─▶ 온프렘 node_exporter:9100, kube-state-metrics:30080, CNPG 지표:30187
 
 [AWS 장애]
   복구 엔진(KT) → 관리자 승인 → Cloudflare API로 진입점을 ALB에서 온프렘 터널로 전환
@@ -111,3 +111,22 @@ kubectl get cluster -n database -w      # Primary로 바뀌는지 확인 → 앱
 - AWS를 매일 다시 만들면 DB 복제도 매일 처음부터 다시 받아야 하고, 내부 NLB를 쓸 경우 주소도 바뀜
 - 장애 시 처리량은 아직 부하 테스트 전 → 목표 RPS로 측정 후 축소 운영 기준(SLO) 정리 예정
 - 4단계 이후 스크립트는 실제 VM에서 단계마다 확인 명령 결과를 보고 다음으로 넘어갈 것
+
+## 모니터링 수집 (KT → Tailscale → 온프렘 NodePort, 11/23)
+
+| 대상 | 컨테이너 포트 | NodePort | 설치 방법 |
+|---|---|---|---|
+| node_exporter | 9100 | (호스트) | 노드에 직접 설치 |
+| kube-state-metrics | 8080 | `30080` | 아래 helm 명령 (차트 9.1.0) |
+| CNPG (coupon-db) | 9187 | `30187` | `k8s/monitoring/coupon-db-metrics.yaml` |
+| 쿠폰 앱 | 앱 확정 후 | `30800` (예정) | — |
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install kube-state-metrics prometheus-community/kube-state-metrics \
+  --version 9.1.0 -n monitoring --create-namespace \
+  --set service.type=NodePort --set service.nodePort=30080
+```
+
+- 확인은 `localhost`가 아니라 노드 IP나 Tailscale IP로 할 것 (이 k3s는 localhost NodePort를 받지 않음)
+- NodePort는 방화벽 trusted 영역(`tailscale0`)으로만 들어오고, 접근 가능한 기기는 `tailscale-acl.hujson` 3번 규칙으로 제한
