@@ -12,7 +12,7 @@ AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대
 ```
 [평소]
   사용자 → Cloudflare → AWS ALB → EKS 쿠폰 앱
-  AWS CNPG Primary(coupon-db) ─(내부 NLB:5432 → aws-router → Tailscale)─▶ 온프렘 CNPG replica  (스트리밍 복제)
+  AWS CNPG Primary(coupon-db) ─(접속 경로 확정 중 → aws-router → Tailscale)─▶ 온프렘 CNPG replica  (스트리밍 복제)
   KT 모니터링 ─(Tailscale)─▶ 온프렘 node_exporter:9100
 
 [AWS 장애]
@@ -25,9 +25,9 @@ AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대
 
 | 항목 | 값 |
 |---|---|
-| 온프렘 LAN | `192.168.120.0/24` (VMware NAT, 게이트웨이 `.2`) |
+| 온프렘 LAN | `192.168.120.0/24` (VMware NAT, 게이트웨이 `.2`), 노드 IP `192.168.120.51` |
 | AWS VPC | `10.10.0.0/16` (프라이빗 `10.10.0.0/20`·`10.10.16.0/20`, 퍼블릭 `10.10.128.0/24`·`10.10.129.0/24`) |
-| tailnet 기기 주소 | `100.64.0.0/10` |
+| tailnet 기기 주소 | `100.64.0.0/10` (온프렘 `100.76.143.125`) |
 | k3s Pod / Service | `10.42.0.0/16` / `10.43.0.0/16` (k3s 기본값, 위 대역과 겹치지 않음) |
 | Tailscale 기기 | `onprem-k3s`(tag:onprem), `aws-router-a`·`aws-router-c`(tag:aws), KT VM(tag:kt) |
 
@@ -43,9 +43,9 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 
 | 단계 | 파일 | 하는 일 | 상태 / 선행 조건 |
 |---|---|---|---|
-| 0 | `00-values.env` | 값 채우기 | ⏳ NLB 주소·PostgreSQL 버전은 AWS 담당에게 받기 |
+| 0 | `00-values.env` | 값 채우기 | ⏳ AWS DB 접속 주소·PostgreSQL 이미지 태그는 AWS 담당에게 받기 (메이저 버전 18은 반영) |
 | 1 | `01-tailscale.sh` | VM을 tailnet에 붙이고 LAN 대역 광고 | ✅ 완료 (11/17) |
-| 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ⚠️ ServiceLB 끄는 옵션 제거 필요 (MetalLB 제외 결정, 아래 참고) |
+| 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ✅ 11/23 적용 (ServiceLB 유지, tls-san에 Tailscale IP·이름 추가) |
 | 3 | ~~`03-metallb.sh`~~ | — | 삭제 (11/17 MetalLB 제외 결정) |
 | 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ⏳ AWS DB 접속 경로 확정(보류 중) + 인증서 2개 |
 | 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ⏳ Cloudflare 터널 생성 |
@@ -55,19 +55,21 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 
 ### 버전 맞추기 (AWS `elderberry-aws/scripts/bootstrap-cluster.sh`와 동일하게)
 
-| 구성 요소 | 버전 |
-|---|---|
-| cert-manager | `v1.21.3` |
-| CloudNativePG 차트 | `0.29.2` (오퍼레이터 1.30.2) |
-| Barman Cloud 플러그인 차트 | `0.9.0` |
-| PostgreSQL | ⏳ **AWS와 같은 메이저 버전 필수** — AWS `20-cluster.yaml`에 `imageName` 지정 요청 중 |
+| 구성 요소 | AWS 기준 | 온프렘 현재 (11/23) |
+|---|---|---|
+| CloudNativePG 차트 | `0.29.2` (오퍼레이터 1.30.2) | ✅ `0.29.2` (오퍼레이터 1.30.2) |
+| PostgreSQL | 오퍼레이터 기본값 (18 추정, `imageName` 미지정) | ✅ 18.6 (테스트 DB) · ⚠️ 복제 전 AWS `status.image`와 **태그까지** 맞출 것 |
+| cert-manager | `v1.21.3` | ⏳ 미설치 (S3 백업·WAL 방식을 쓸 때 필요) |
+| Barman Cloud 플러그인 차트 | `0.9.0` | ⏳ 미설치 (S3 백업·WAL 방식을 쓸 때 필요) |
+
+> 이미지 태그까지 맞추는 이유: 스트리밍 복제는 데이터 파일을 그대로 복사하므로, OS(glibc) 버전이 다르면 문자열 정렬 규칙이 달라져 인덱스가 깨질 수 있음.
 
 ## 팀에 요청할 것 (막히는 지점)
 
 **AWS 담당 (`elderberry-aws`)**
 1. `bootstrap-cluster.sh`에 **AWS Load Balancer Controller 설치** 추가 (DB 생성 전). IAM 권한(Pod Identity)은 `eks.tf`에 이미 있음
 2. (보류) 온프렘이 AWS DB에 닿을 고정 주소 방식 — 내부 NLB 안은 보류, 방식 확정 후 요청
-3. `20-cluster.yaml`에 `imageName` 지정 (PostgreSQL 메이저 버전 고정)
+3. `20-cluster.yaml`에 `imageName` 지정 (PostgreSQL 버전 고정) + 현재 `status.image` 값 공유
 4. 복제 인증서 Secret 2개 전달: `coupon-db-ca`, `coupon-db-replication`
 5. 복제·부하 테스트 하는 날은 `destroy` 하지 않기
 6. ✅ aws-router의 VPC 대역 광고 확인 완료 (`tailscale-router.sh.tftpl`의 `--advertise-routes`)
@@ -97,13 +99,15 @@ kubectl get cluster -n database -w      # Primary로 바뀌는지 확인 → 앱
 - **ServiceLB(k3s 기본 LB)를 유지한 이유**: MetalLB가 없으면 LoadBalancer 타입 Service를 처리할 주체가 필요함. 노드 IP로 노출되며 단일 노드 환경에서는 이것으로 충분함.
 - **cloudflared를 쓴 이유**: 온프렘에 공인 IP가 없어서 바깥에서 들어올 수 없음. 안에서 밖으로 먼저 연결을 맺는 방식으로 해결.
 - **Tailscale 사용**: 사이트 간(AWS·KT·온프렘) 연결을 키 교환·NAT 통과까지 자동으로 처리. AWS 라우터는 AZ마다 1대씩 두어 한 대가 멈춰도 다른 대로 넘어감.
-- **`sslmode=verify-ca`**: 내부 NLB 주소가 AWS DB 인증서의 이름 목록에 없어서 `verify-full`(주소 이름까지 검증)은 실패함. 암호화와 인증 기관(CA) 검증은 유지.
+- **tls-san에 Tailscale IP 추가**: KT Control VM이 Tailscale 주소로 k3s API에 접속해 DB를 승격하므로, API 인증서에 그 주소가 있어야 인증서 오류가 나지 않음.
+- **`sslmode=verify-ca`** (내부 NLB를 쓸 경우): NLB 주소가 AWS DB 인증서의 이름 목록에 없어서 `verify-full`(주소 이름까지 검증)은 실패함. 암호화와 인증 기관(CA) 검증은 유지.
 - **RPO(데이터 손실 허용 시간)**: 스트리밍 복제라 지연은 보통 초 단위. `06-verify.sh`의 lag 값으로 목표 1분 확인.
 - **온프렘 용량**: AWS EKS 노드는 m7i-flex.large × 2대 고정(합계 vCPU 4 / 16GiB)이라 CPU 기준으로 온프렘(vCPU 4)과 비슷한 규모. 노트북 안에서 노드나 클러스터를 더 만들면 같은 장애 도메인이라 가용성은 오르지 않고 노드마다 기본 자원만 더 쓰므로 하지 않음. 실제 처리량은 부하 테스트로 확인.
 
 ## 한계 (팀에 공유할 것)
 
 - 온프렘은 노트북 VM 1대 → 노트북 전원·디스크·네트워크가 단일 장애점
-- AWS를 매일 다시 만들면 DB 복제도 매일 처음부터 다시 받아야 하고, 내부 NLB 주소도 바뀜
+- 노트북 절전 후 VM 시계가 멈출 수 있음 → chrony로 시간 동기화 (11/23 설정). 시계가 틀리면 인증서 검증·모니터링 시각이 어긋남
+- AWS를 매일 다시 만들면 DB 복제도 매일 처음부터 다시 받아야 하고, 내부 NLB를 쓸 경우 주소도 바뀜
 - 장애 시 처리량은 아직 부하 테스트 전 → 목표 RPS로 측정 후 축소 운영 기준(SLO) 정리 예정
-- 2단계 이후 스크립트는 실제 VM에서 단계마다 확인 명령 결과를 보고 다음으로 넘어갈 것
+- 4단계 이후 스크립트는 실제 VM에서 단계마다 확인 명령 결과를 보고 다음으로 넘어갈 것
