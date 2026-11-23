@@ -47,7 +47,7 @@ cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .
 | 1 | `01-tailscale.sh` | VM을 tailnet에 붙이고 LAN 대역 광고 | ✅ 완료 (11/17) |
 | 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ✅ 11/23 적용 (ServiceLB 유지, tls-san에 Tailscale IP·이름 추가) |
 | 3 | ~~`03-metallb.sh`~~ | — | 삭제 (11/17 MetalLB 제외 결정) |
-| 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ⏳ 경로 확인 완료(Operator 프록시 `100.106.150.81:5432` 연결 OK, 11/23) · AWS 이미지 태그 + 인증서 2개 대기 |
+| 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ✅ 11/23 복제 성공 (pg_basebackup 약 17초, streaming 확인, 이미지 18.7-system-trixie) |
 | 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ⏳ Cloudflare 터널 생성 |
 | 6 | `06-verify.sh` | 전체 점검 (복제 지연 포함) | — |
 | - | `tailscale-acl.hujson` | 필요한 포트만 허용 + 경로 자동 승인 | ⏳ `<AWS_VPC_CIDR>`=`10.10.0.0/16`, `<ONPREM_LAN_CIDR>`=`192.168.120.0/24` 채워 콘솔에 적용 |
@@ -118,7 +118,7 @@ kubectl get cluster -n database -w      # Primary로 바뀌는지 확인 → 앱
 |---|---|---|---|
 | node_exporter | 9100 | (호스트) | 노드에 직접 설치 |
 | kube-state-metrics | 8080 | `30080` | 아래 helm 명령 (차트 9.1.0) |
-| CNPG (coupon-db) | 9187 | `30187` | `k8s/monitoring/coupon-db-metrics.yaml` |
+| CNPG (coupon-db-onprem) | 9187 | `30187` | `k8s/monitoring/coupon-db-metrics.yaml` — 복제 지표: `cnpg_pg_replication_lag`·`_in_recovery`·`_is_wal_receiver_up` |
 | 쿠폰 앱 | 앱 확정 후 | `30800` (예정) | — |
 
 ```bash

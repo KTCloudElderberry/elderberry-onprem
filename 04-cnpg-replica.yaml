@@ -17,6 +17,10 @@ spec:
   bootstrap:
     pg_basebackup:
       source: aws-primary
+      database: coupon            # AWS와 같은 앱 DB (지표 쿼리도 이 DB로 접속)
+      owner: coupon
+      secret:
+        name: coupon-db-onprem-app # AWS 비밀번호 — 승격 시 비밀번호가 바뀌지 않도록
 
   # 이후 계속: AWS Primary의 변경(WAL)을 실시간으로 따라간다
   # 승격할 때 이 값을 false로 바꾸면 쓰기 가능한 Primary가 된다

@@ -21,8 +21,8 @@ kubectl create namespace database --dry-run=client -o yaml | kubectl apply -f -
 
 # 2) AWS 클러스터의 복제용 인증서 2개를 받아서 넣는다
 #    AWS 쪽에서 아래 명령으로 JSON 파일을 만들어 안전한 경로(예: scp over Tailscale)로 전달받기
-#    kubectl get secret ${AWS_PG_CLUSTER}-replication -n <ns> -o json > replication.json
-#    kubectl get secret ${AWS_PG_CLUSTER}-ca          -n <ns> -o json > ca.json
+#    kubectl get secret ${AWS_PG_CLUSTER}-replication -n database -o json > replication.json
+#    kubectl get secret ${AWS_PG_CLUSTER}-ca          -n database -o json > ca.json
 #    ※ 개인키가 들어 있으므로 Git·메신저에 올리지 말 것
 command -v jq >/dev/null || sudo dnf install -y jq
 for f in replication.json ca.json; do

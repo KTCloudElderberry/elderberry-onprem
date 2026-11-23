@@ -1,14 +1,14 @@
 # KT 모니터링이 Tailscale로 CNPG 지표(복제 지연 등)를 가져가기 위한 NodePort
-# DB를 복제본(coupon-db-onprem, database 네임스페이스)으로 바꾸면 namespace·selector도 함께 수정
+# 대상: 복제본 coupon-db-onprem (database 네임스페이스), 11/23 전환
 apiVersion: v1
 kind: Service
 metadata:
   name: coupon-db-metrics
-  namespace: coupon
+  namespace: database
 spec:
   type: NodePort
   selector:
-    cnpg.io/cluster: coupon-db
+    cnpg.io/cluster: coupon-db-onprem
     cnpg.io/podRole: instance
   ports:
     - name: metrics
