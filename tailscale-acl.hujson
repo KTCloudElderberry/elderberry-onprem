@@ -4,10 +4,15 @@
   "tagOwners": {
     "tag:onprem": ["autogroup:admin"],
     "tag:aws":    ["autogroup:admin"],
-    "tag:kt":     ["autogroup:admin"]
+    "tag:kt":     ["autogroup:admin"],
+    "tag:k8s-operator": [],
+    "tag:k8s":    ["tag:k8s-operator"]
   },
   "acls": [
-    // 1) DB 복제: 온프렘 → AWS VPC 의 PostgreSQL (온프렘이 Primary에 접속해 WAL을 받아 감)
+    // 0) DB 복제(주 경로): 온프렘 Replica → AWS CNPG Primary (Tailscale 오퍼레이터 프록시)
+    {"action": "accept", "src": ["tag:onprem"], "dst": ["tag:k8s:5432"]},
+
+    // 1) DB 복제(예비 경로): 온프렘 → AWS VPC 의 PostgreSQL (온프렘이 Primary에 접속해 WAL을 받아 감)
     {"action": "accept", "src": ["tag:onprem"], "dst": ["10.10.0.0/16:5432"]},
 
     // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (온프렘이 Primary가 됐을 때 역복제, 현재 미사용)
