@@ -30,8 +30,9 @@
     // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (현재 미사용)
     {"src": ["tag:aws"], "dst": ["192.168.120.0/24"], "ip": ["tcp:5432"]},
 
-    // 3) KT → 온프렘: node_exporter(9100), kube-state-metrics(30080), CNPG 지표(30187), 쿠폰 앱(30800), k3s API(6443, DB 승격)
-    {"src": ["tag:kt"], "dst": ["tag:onprem"], "ip": ["tcp:9100", "tcp:30080", "tcp:30187", "tcp:30800", "tcp:6443"]},
+    // 3) KT → 온프렘: node_exporter(9100, blackbox-tunnel 점검), k3s API(6443, DB 승격)
+    //    11/24 Agent(push) 전환으로 NodePort 30080·30187·30800 제거
+    {"src": ["tag:kt"], "dst": ["tag:onprem"], "ip": ["tcp:9100", "tcp:6443"]},
     {"src": ["tag:kt"], "dst": ["192.168.120.0/24"], "ip": ["tcp:80"]},  // Traefik 헬스체크 (ServiceLB 노드 IP)
 
     // 4) KT → AWS VPC 모니터링 (포트는 모니터링·AWS 담당과 맞춰 수정)
@@ -39,6 +40,9 @@
 
     // 5) 관리자 SSH: 팀원 계정 → 모든 서버 22
     {"src": ["autogroup:member"], "dst": ["tag:onprem", "tag:aws", "tag:kt"], "ip": ["tcp:22"]},
+
+    // 6) Prometheus Agent → KT Prometheus (remote_write, 11/24)
+    {"src": ["tag:onprem", "tag:aws"], "dst": ["tag:kt"], "ip": ["tcp:9090"]},
   ],
 
   // Tailscale SSH: 기본값 유지
@@ -55,11 +59,15 @@
   "tests": [
     {
       "src":    "tag:kt",
-      "accept": ["100.76.143.125:9100", "100.76.143.125:30080", "100.76.143.125:30187", "100.76.143.125:6443"],
+      "accept": ["100.76.143.125:9100", "100.95.144.94:9100", "100.76.143.125:6443"],
     },
     {
       "src":    "tag:onprem",
-      "accept": ["10.10.0.10:5432"],
+      "accept": ["10.10.0.10:5432", "100.96.199.122:9090"],
+    },
+    {
+      "src":    "tag:aws",
+      "accept": ["100.96.199.122:9090"],
     },
   ],
 }
