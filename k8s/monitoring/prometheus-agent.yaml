@@ -4,7 +4,7 @@
 #   → ConfigMap을 고친 뒤에는 재시작 필요: kubectl rollout restart ds/prometheus-agent -n monitoring
 #
 # 수집 대상 (Pod 라벨 기준, 다르면 아래 ConfigMap의 label 값만 수정)
-#   쿠폰 앱            app=coupon-app                                    포트 이름 http
+#   쿠폰 앱            app=coupon                                    포트 이름 http
 #   kube-state-metrics app.kubernetes.io/name=kube-state-metrics        포트 이름 http
 #   node-exporter      app.kubernetes.io/name=prometheus-node-exporter  포트 이름 metrics
 #   CNPG               cnpg.io/podRole=instance                         포트 이름 metrics
@@ -71,7 +71,7 @@ data:
             selectors:
               - role: pod
                 field: spec.nodeName=__NODE_NAME__
-                label: app=coupon-app
+                label: app=coupon
         relabel_configs:
           - source_labels: [__meta_kubernetes_pod_container_port_name]
             regex: http
