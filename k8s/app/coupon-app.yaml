@@ -24,7 +24,7 @@ spec:
       - name: ghcr-pull
       containers:
       - name: app
-        image: ghcr.io/ktcloudelderberry/coupon-app:528a705
+        image: ghcr.io/ktcloudelderberry/coupon-app:00b5401
         ports:
         - name: http
           containerPort: 8000
@@ -34,6 +34,8 @@ spec:
             secretKeyRef: { name: coupon-db-app, key: uri }
         - name: SITE_NAME
           value: onprem
+        - name: COOKIE_SECURE
+          value: "true"   # Cloudflare(HTTPS) 뒤에서 동작 (gitops overlay와 같게)
         readinessProbe:
           httpGet: { path: /readyz, port: 8000 }
         livenessProbe:
