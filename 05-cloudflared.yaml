@@ -39,7 +39,7 @@ spec:
       initContainers:
         - name: wait-local-app
           image: busybox:1.37
-          command: ["sh", "-c", "until wget -q -T 2 -O /dev/null http://coupon-app.coupon.svc/readyz; do echo waiting; sleep 2; done"]
+          command: ["sh", "-c", "until wget -q -T 2 -O /dev/null http://coupon.coupon.svc:8000/readyz; do echo waiting; sleep 2; done"]
       containers:
         - name: cloudflared
           image: cloudflare/cloudflared:2026.11.1   # 버전 고정 (latest 금지)
