@@ -4,20 +4,30 @@ metadata:
   name: coupon-app
   namespace: coupon
 spec:
-  replicas: 1
+  replicas: 2                       # 노드 2개에 1개씩 (11/23 노드 추가)
   selector:
     matchLabels: { app: coupon-app }
   template:
     metadata:
       labels: { app: coupon-app }
     spec:
+      # 노드마다 1개씩 강제 배치. 노드 장애 시(taint)에는 남은 노드에 몰아서 배치 허용
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        nodeTaintsPolicy: Honor
+        matchLabelKeys: ["pod-template-hash"]
+        labelSelector:
+          matchLabels: { app: coupon-app }
       imagePullSecrets:
       - name: ghcr-pull
       containers:
       - name: app
         image: ghcr.io/ktcloudelderberry/coupon-app:528a705
         ports:
-        - containerPort: 8000
+        - name: http
+          containerPort: 8000
         env:
         - name: DATABASE_URL
           valueFrom:
@@ -39,6 +49,9 @@ metadata:
   namespace: coupon
 spec:
   selector: { app: coupon-app }
+  # 같은 노드의 앱으로만 보냄 → 노드 하나가 죽어도 다른 노드의 터널 경로는 영향 없음
+  #   (11/24 측정: w1 장애 시 실패 다수·1분20초 → 1건·약 6초)
+  internalTrafficPolicy: Local
   ports:
   - port: 80
     targetPort: 8000
