@@ -1,132 +1,139 @@
 # elderberry-onprem — 온프렘 standby (k3s)
 
 AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대기(standby) 환경**입니다.
-노트북 VMware VM 1대(Rocky Linux 8.10, vCPU 4 / RAM 10GB) 위에서 k3s로 동작합니다.
+노트북 VMware 위의 k3s 클러스터(노드 2개)로 동작합니다.
 
-> 기준일: 2026-11-23 · 상태 표시: ✅ 완료 / ⏳ 대기 / ⚠️ 확인 필요
+> 기준일: 2026-11-24
 
 ---
 
-## 전체 동작
+## 동작
 
 ```
 [평소]
-  사용자 → Cloudflare → AWS ALB → EKS 쿠폰 앱
-  AWS CNPG Primary(coupon-db) ─(접속 경로 확정 중 → aws-router → Tailscale)─▶ 온프렘 CNPG replica  (스트리밍 복제)
-  KT 모니터링 ─(Tailscale)─▶ 온프렘 node_exporter:9100, kube-state-metrics:30080, CNPG 지표:30187
+  사용자 → elderberry-coupon.com → Cloudflare → aws.elderberry-coupon.com → AWS ALB → EKS 쿠폰 앱
+  AWS CNPG Primary(coupon-db) ─(Tailscale Operator 프록시)─▶ 온프렘 CNPG replica (스트리밍 복제)
+  온프렘 Prometheus Agent(노드마다) ─(Tailscale, remote_write)─▶ KT Prometheus
 
 [AWS 장애]
-  복구 엔진(KT) → 관리자 승인 → Cloudflare API로 진입점을 ALB에서 온프렘 터널로 전환
-  사용자 → Cloudflare → cloudflared(k3s 안, 온프렘이 먼저 맺어 둔 연결) → 쿠폰 앱 Service
-  KT Control VM ─(Tailscale, k3s API:6443)─▶ replica 승격(replica.enabled=false)
+  진단 엔진 → 복구 엔진(KT) → 관리자 승인
+  → 온프렘 DB 승격 (replica.enabled=false)
+  → Cloudflare 메인 레코드의 대상을 온프렘 터널로 변경
+  사용자 → elderberry-coupon.com → Cloudflare → cloudflared(온프렘) → 같은 노드의 쿠폰 앱 → 온프렘 DB
 ```
 
-## 네트워크 값
+- 온프렘은 평소에 **읽기 전용 DB 복제본과 앱을 띄워 둔 대기 상태(warm standby)**입니다. 앱은 떠 있지만 사용자 트래픽은 받지 않습니다.
+- 장애 판단과 전환은 KT의 진단·복구 엔진이 담당하고, 온프렘은 **전환되는 즉시 받을 수 있는 상태**를 유지하는 역할입니다.
+
+## 도메인
+
+| 도메인 | 용도 | 평소 대상 | 장애 시 대상 |
+|---|---|---|---|
+| `elderberry-coupon.com` | **메인** (사용자 접속) | `aws.elderberry-coupon.com` (CNAME) | `ad9eb438-2879-4f33-be0b-53b9db2c35cf.cfargotunnel.com` (온프렘 터널) |
+| `aws.elderberry-coupon.com` | AWS 직접 (AWS 담당 관리) | ALB | — |
+| `onprem.elderberry-coupon.com` | 온프렘 직접 확인 | 온프렘 터널 | — |
+
+- 터널 `elderberry-onprem`의 경로: `onprem.elderberry-coupon.com`, `elderberry-coupon.com` → `http://coupon-app.coupon.svc.cluster.local:80`
+- Cloudflare SSL/TLS: Full (strict), Always Use HTTPS
+- `_aa2451f7…` CNAME(DNS only)은 ACM 인증서 자동 갱신용입니다. **삭제 금지.**
+
+## 구성 요소
+
+### 노드와 네트워크
+
+| 이름 | 역할 | LAN IP | Tailscale IP |
+|---|---|---|---|
+| `onprem-cp` | k3s control-plane + 워커 (DB 위치) | 192.168.120.51 | 100.76.143.125 |
+| `onprem-w1` | k3s 워커 | 192.168.120.52 | 100.95.144.94 |
+| `onprem-jenkins` | Jenkins용 VM (k3s 아님) | 192.168.120.53 | 100.114.197.126 |
 
 | 항목 | 값 |
 |---|---|
-| 온프렘 LAN | `192.168.120.0/24` (VMware NAT, 게이트웨이 `.2`), 노드 IP `192.168.120.51` |
-| AWS VPC | `10.10.0.0/16` (프라이빗 `10.10.0.0/20`·`10.10.16.0/20`, 퍼블릭 `10.10.128.0/24`·`10.10.129.0/24`) |
-| tailnet 기기 주소 | `100.64.0.0/10` (온프렘 `100.76.143.125`) |
-| k3s Pod / Service | `10.42.0.0/16` / `10.43.0.0/16` (k3s 기본값, 위 대역과 겹치지 않음) |
-| Tailscale 기기 | `onprem-k3s`(tag:onprem), `aws-router-a`·`aws-router-c`(tag:aws), KT VM(tag:kt) |
+| 온프렘 LAN | `192.168.120.0/24` (VMware NAT, 게이트웨이 `.2`) |
+| k3s Pod / Service | `10.42.0.0/16` / `10.43.0.0/16` (flannel VXLAN) |
+| AWS VPC | `10.10.0.0/16` |
+| Tailscale 태그 | 온프렘 `tag:onprem`, AWS 라우터 `tag:aws`, KT `tag:kt`, AWS DB 프록시 `tag:k8s` |
+| KT Prometheus | `100.96.199.122:9090` (`kt-monitoring`) |
+| k3s API | `https://100.76.143.125:6443` |
 
-## 처음 시작
+### 워크로드
 
-```bash
-git clone git@github.com:KTCloudElderberry/elderberry-onprem.git
-cd elderberry-onprem
-cp 00-values.env.example 00-values.env   # 실제 값 입력. 00-values.env는 .gitignore로 Git에 올라가지 않음
-```
-
-## 구축 순서 (각 스크립트 끝에 확인 명령 포함)
-
-| 단계 | 파일 | 하는 일 | 상태 / 선행 조건 |
+| 구성 요소 | 네임스페이스 | 개수 / 배치 | 파일 |
 |---|---|---|---|
-| 0 | `00-values.env` | 값 채우기 | ⏳ AWS DB 접속 주소·PostgreSQL 이미지 태그는 AWS 담당에게 받기 (메이저 버전 18은 반영) |
-| 1 | `01-tailscale.sh` | VM을 tailnet에 붙이고 LAN 대역 광고 | ✅ 완료 (11/17) |
-| 2 | `02-k3s-reconfigure.sh` | 기존 k3s에 설정 추가 (tls-san, 방화벽, helm) | ✅ 11/23 적용 (ServiceLB 유지, tls-san에 Tailscale IP·이름 추가) |
-| 3 | ~~`03-metallb.sh`~~ | — | 삭제 (11/17 MetalLB 제외 결정) |
-| 4 | `04-cnpg-replica.sh` | CNPG 설치, AWS를 따라가는 replica 생성 | ✅ 11/23 복제 성공 (pg_basebackup 약 17초, streaming 확인, 이미지 18.7-system-trixie) |
-| 5 | `05-cloudflared.yaml` | Cloudflare 터널 커넥터 | ✅ 11/23 터널 `elderberry-onprem` 연결 (커넥터 2개, `onprem.elderberry-coupon.com` → 쿠폰 앱 200 확인) |
-| 6 | `06-verify.sh` | 전체 점검 (복제 지연 포함) | — |
-| - | `tailscale-acl.hujson` | 필요한 포트만 허용 + 경로 자동 승인 | ⏳ `<AWS_VPC_CIDR>`=`10.10.0.0/16`, `<ONPREM_LAN_CIDR>`=`192.168.120.0/24` 채워 콘솔에 적용 |
-| - | `k8s/app/coupon-app.yaml` | 쿠폰 앱 Deployment/Service | 온프렘 배포용 |
+| 쿠폰 앱 `coupon-app` | `coupon` | 2 / 노드마다 1개 | `k8s/app/coupon-app.yaml` |
+| Cloudflare 터널 커넥터 `cloudflared` | `coupon` | 2 / 노드마다 1개 | `05-cloudflared.yaml` |
+| CNPG replica `coupon-db-onprem` | `database` | 1 / onprem-cp 고정 (local-path) | `04-cnpg-replica.yaml` |
+| Prometheus Agent | `monitoring` | DaemonSet | `k8s/monitoring/prometheus-agent.yaml` |
+| node-exporter, kube-state-metrics | `monitoring` | DaemonSet / 1 | helm |
+| 복구 엔진 읽기 전용 계정 | `database` | — | `k8s/recovery/recovery-engine-reader.yaml` |
 
-### 버전 맞추기 (AWS `elderberry-aws/scripts/bootstrap-cluster.sh`와 동일하게)
+### 저장소 파일
 
-| 구성 요소 | AWS 기준 | 온프렘 현재 (11/23) |
+| 파일 | 내용 |
+|---|---|
+| `00-values.env.example` | 환경 값 예시 (실제 값 `00-values.env`와 `secrets/`는 Git 제외) |
+| `01-tailscale.sh` | VM을 tailnet에 연결, LAN 대역 광고 |
+| `02-k3s-reconfigure.sh` | tls-san, 방화벽, helm 설정 |
+| `04-cnpg-replica.sh` / `.yaml` | CNPG 설치, AWS를 따라가는 replica |
+| `05-cloudflared.yaml` | 터널 커넥터 |
+| `06-verify.sh` | 전체 점검 |
+| `tailscale-acl.hujson` | Tailscale 접근 규칙 (콘솔과 같은 내용 유지) |
+
+## 버전
+
+| 구성 요소 | 온프렘 | AWS |
 |---|---|---|
-| CloudNativePG 차트 | `0.29.2` (오퍼레이터 1.30.2) | ✅ `0.29.2` (오퍼레이터 1.30.2) |
-| PostgreSQL | 오퍼레이터 기본값 (18 추정, `imageName` 미지정) | ✅ 18.6 (테스트 DB) · ⚠️ 복제 전 AWS `status.image`와 **태그까지** 맞출 것 |
-| cert-manager | `v1.21.3` | ⏳ 미설치 (S3 백업·WAL 방식을 쓸 때 필요) |
-| Barman Cloud 플러그인 차트 | `0.9.0` | ⏳ 미설치 (S3 백업·WAL 방식을 쓸 때 필요) |
+| OS | Rocky Linux 8.10 (cgroup v2) | Amazon Linux 2023 |
+| Kubernetes | k3s `v1.37.2+k3s1` | EKS 1.36 |
+| containerd | `2.3.7-k3s1` | — |
+| CloudNativePG 차트 / 오퍼레이터 | `0.29.2` / 1.30.2 | 같음 |
+| PostgreSQL 이미지 | `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie` | 같음 |
+| cloudflared | `2026.11.1` | — |
+| Prometheus (Agent 모드) | `v3.13.5` | 같음 |
+| prometheus-node-exporter 차트 | `6.0.0` | 같음 |
+| kube-state-metrics 차트 | `9.1.0` | 같음 |
+| Tailscale | `1.104.x` | — |
 
-> 이미지 태그까지 맞추는 이유: 스트리밍 복제는 데이터 파일을 그대로 복사하므로, OS(glibc) 버전이 다르면 문자열 정렬 규칙이 달라져 인덱스가 깨질 수 있음.
+---
 
-## 팀에 요청할 것 (막히는 지점)
+## 설계 이유
 
-**AWS 담당 (`elderberry-aws`)**
-1. `bootstrap-cluster.sh`에 **AWS Load Balancer Controller 설치** 추가 (DB 생성 전). IAM 권한(Pod Identity)은 `eks.tf`에 이미 있음
-2. ✅ DB 접속 경로: Tailscale Operator 프록시(`aws-coupon-db`)로 확정 — 내부 NLB·Load Balancer Controller 불필요
-3. `20-cluster.yaml`에 `imageName` 지정 (PostgreSQL 버전 고정) + 현재 `status.image` 값 공유
-4. 복제 인증서 Secret 2개 전달: `coupon-db-ca`, `coupon-db-replication`
-5. 복제·부하 테스트 하는 날은 `destroy` 하지 않기
-6. ✅ aws-router의 VPC 대역 광고 확인 완료 (`tailscale-router.sh.tftpl`의 `--advertise-routes`)
+### 외부 연결
 
-**tailnet 관리자 (팀장)**
-- `tagOwners`에 `tag:aws`, `autoApprovers`에 `10.10.0.0/16 → tag:aws` 추가
-- Tailscale 인증 키는 Reusable + Ephemeral로 (라우터 재생성 시 이름 뒤에 `-1`이 붙는 문제 방지)
+- **Cloudflare Tunnel**: 온프렘에는 공인 IP가 없어 바깥에서 들어올 수 없습니다. cloudflared가 안에서 밖으로 먼저 연결을 맺어 두고 그 연결로 요청을 받으므로, 클러스터로 들어오는 포트를 하나도 열지 않습니다.
+- **메인 도메인과 Host 헤더**: 장애 시 메인 레코드의 **대상**만 터널 주소로 바꿉니다. 사용자 요청의 Host 헤더는 `elderberry-coupon.com` 그대로이므로, 받는 쪽(AWS ALB의 Ingress host, 온프렘 터널 경로) 모두 메인 이름이 등록되어 있어야 합니다. 대상을 `onprem.` 레코드로 바꾸면 Host가 맞지 않아 404가 납니다.
+- **MetalLB 제외, ServiceLB 유지**: cloudflared가 앱 Service를 클러스터 안에서 직접 부르므로 고정 VIP가 필요 없습니다. 구성 요소를 줄여 장애 지점을 줄였습니다.
 
-**Cloudflare (팀장 계정)**
-- 터널 생성 후 토큰을 `00-values.env`에 입력
-- Public Hostname 대상: `http://<쿠폰앱 Service>.<네임스페이스>.svc.cluster.local:<포트>`
+### 사이트 간 연결 (Tailscale)
 
-## DB 승격 (AWS 장애 시, KT Control VM에서 실행)
+- AWS·KT·온프렘 사이 연결을 키 교환과 NAT 통과까지 자동으로 처리합니다. AWS 라우터는 AZ마다 1대씩 둡니다.
+- 접근은 태그(`tag:onprem`, `tag:aws`, `tag:kt`) 기준 ACL로 필요한 포트만 허용합니다.
+- **tls-san에 Tailscale IP 추가**: KT가 Tailscale 주소로 k3s API에 접속하므로 API 인증서에 그 주소가 있어야 합니다.
+- **같은 LAN 노드는 `--accept-routes`를 끔**: 켜면 자기 LAN 대역이 Tailscale 경로(테이블 52)로 잡혀 응답이 엉뚱한 인터페이스로 나가는 비대칭 라우팅이 생깁니다.
 
-```bash
-kubectl patch cluster coupon-db-onprem -n database --type merge -p '{"spec":{"replica":{"enabled":false}}}'
-kubectl get cluster -n database -w      # Primary로 바뀌는지 확인 → 앱 replicas 늘리기
-```
+### DB 복제
 
-> ⚠️ 승격 전에 AWS Primary가 정말 멈췄는지 확인해야 합니다. 양쪽이 동시에 쓰기를 받으면 split-brain(데이터 갈라짐)이 생깁니다. 팀 설계의 "관리자 승인" 단계가 이 안전장치입니다.
->
-> 네임스페이스는 AWS와 같은 `database`로 통일할 예정입니다. (현재 테스트용 DB는 `coupon` 네임스페이스에 있음)
+- **CNPG Replica Cluster**: AWS Primary를 물리 스트리밍 복제로 따라갑니다. 지연이 보통 초 단위라 RPO(데이터 손실 허용 시간)를 작게 유지합니다.
+- **이미지 태그까지 AWS와 일치**: 물리 복제는 데이터 파일을 그대로 복사하므로, OS(glibc) 버전이 다르면 문자열 정렬 규칙이 달라져 인덱스가 깨질 수 있습니다.
+- **`sslmode=verify-ca`**: 프록시 주소가 AWS DB 인증서의 이름 목록에 없어 `verify-full`은 실패합니다. 암호화와 인증 기관 검증은 유지합니다.
 
-## 설계 이유 (발표용)
+### 노드 2개와 앱 배치
 
-- **MetalLB를 뺀 이유**: cloudflared가 쿠폰 앱 Service를 클러스터 안에서 직접 보기 때문에 고정 VIP가 필요 없음. 구성 요소를 줄여 장애 지점과 학습 부담을 줄임.
-- **ServiceLB(k3s 기본 LB)를 유지한 이유**: MetalLB가 없으면 LoadBalancer 타입 Service를 처리할 주체가 필요함. 노드 IP로 노출되며 단일 노드 환경에서는 이것으로 충분함.
-- **cloudflared를 쓴 이유**: 온프렘에 공인 IP가 없어서 바깥에서 들어올 수 없음. 안에서 밖으로 먼저 연결을 맺는 방식으로 해결.
-- **Tailscale 사용**: 사이트 간(AWS·KT·온프렘) 연결을 키 교환·NAT 통과까지 자동으로 처리. AWS 라우터는 AZ마다 1대씩 두어 한 대가 멈춰도 다른 대로 넘어감.
-- **tls-san에 Tailscale IP 추가**: KT Control VM이 Tailscale 주소로 k3s API에 접속해 DB를 승격하므로, API 인증서에 그 주소가 있어야 인증서 오류가 나지 않음.
-- **`sslmode=verify-ca`** (내부 NLB를 쓸 경우): NLB 주소가 AWS DB 인증서의 이름 목록에 없어서 `verify-full`(주소 이름까지 검증)은 실패함. 암호화와 인증 기관(CA) 검증은 유지.
-- **RPO(데이터 손실 허용 시간)**: 스트리밍 복제라 지연은 보통 초 단위. `06-verify.sh`의 lag 값으로 목표 1분 확인.
-- **온프렘 용량**: AWS EKS 노드는 m7i-flex.large × 2대 고정(합계 vCPU 4 / 16GiB)이라 CPU 기준으로 온프렘(vCPU 4)과 비슷한 규모. 노트북 안에서 노드나 클러스터를 더 만들면 같은 장애 도메인이라 가용성은 오르지 않고 노드마다 기본 자원만 더 쓰므로 하지 않음. 실제 처리량은 부하 테스트로 확인.
+- **노드 2개, Pod 2개**: 노트북 하나 안이라 노트북 자체의 장애는 막지 못하지만, VM 하나의 장애(OS 문제, kubelet 장애, 재부팅)는 노드 단위로 격리합니다.
+- **topologySpreadConstraints**: Pod를 노드마다 1개씩 강제(`DoNotSchedule`)합니다. `nodeTaintsPolicy: Honor`로 장애 노드는 계산에서 빼서 남은 노드에 몰아서 배치할 수 있게 하고, `matchLabelKeys: pod-template-hash`로 롤아웃 중 옛 Pod 때문에 배치가 꼬이지 않게 합니다.
+- **Service `internalTrafficPolicy: Local`**: 각 cloudflared가 같은 노드의 앱으로만 보내 노드 하나를 "터널 + 앱" 한 묶음으로 만듭니다. onprem-w1 전원 차단 시험에서 안정화까지 약 1분 20초 → 약 6초(실패 1건)로 줄었습니다.
+- **cloudflared initContainer**: `Local` 정책에서는 같은 노드에 준비된 앱이 없으면 요청이 실패합니다. cloudflared는 시작하자마자 터널에 붙으므로, 같은 노드의 앱 `/readyz`가 응답한 뒤에 시작하게 했습니다.
+- **앱 `preStop` 15초**: 롤아웃 중 옛 Pod가 15초 더 응답하는 동안 같은 노드의 새 Pod가 준비됩니다(Kubernetes 1.28부터 종료 중이지만 응답 가능한 엔드포인트로 대체 전달). 롤아웃 3회 측정에서 약 590건 중 실패 0건이었습니다.
+- **cgroup v2**: Rocky 8은 기본이 cgroup v1인데, Kubernetes 1.37의 kubelet은 v1에서 시작을 거부합니다. 모든 노드를 부팅 옵션으로 v2로 맞췄습니다.
 
-## 한계 (팀에 공유할 것)
+### 모니터링 (push 방식)
 
-- 온프렘은 노트북 VM 1대 → 노트북 전원·디스크·네트워크가 단일 장애점
-- 노트북 절전 후 VM 시계가 멈출 수 있음 → chrony로 시간 동기화 (11/23 설정). 시계가 틀리면 인증서 검증·모니터링 시각이 어긋남
-- AWS를 매일 다시 만들면 DB 복제도 매일 처음부터 다시 받아야 하고, 내부 NLB를 쓸 경우 주소도 바뀜
-- 장애 시 처리량은 아직 부하 테스트 전 → 목표 RPS로 측정 후 축소 운영 기준(SLO) 정리 예정
-- 4단계 이후 스크립트는 실제 VM에서 단계마다 확인 명령 결과를 보고 다음으로 넘어갈 것
+- **Prometheus Agent + remote_write**: 노드마다 Agent가 자기 노드의 Pod만 수집해 KT로 보냅니다. AWS와 같은 파일·같은 지표 이름이라 KT에서 `env` 라벨로 두 환경을 같은 대시보드·알림으로 봅니다.
+- **NodePort pull 방식을 버린 이유**: 앱 Pod가 2개가 되면 NodePort 하나로는 요청마다 다른 Pod에 붙어 카운터가 섞이고, 새 노드의 지표도 빠집니다. push로 바꾸면서 NodePort를 모두 없애 들어오는 포트도 줄었습니다.
+- **알림은 `absent_over_time`·`count_over_time`**: push로 받은 지표는 Agent가 죽어도 0이 되지 않고 끊기기만 하며, 마지막 값이 최대 5분간 조회됩니다.
 
-## 모니터링 수집 (KT → Tailscale → 온프렘 NodePort, 11/23)
+### 보안
 
-| 대상 | 컨테이너 포트 | NodePort | 설치 방법 |
-|---|---|---|---|
-| node_exporter | 9100 | (호스트) | 노드에 직접 설치 |
-| kube-state-metrics | 8080 | `30080` | 아래 helm 명령 (차트 9.1.0) |
-| CNPG (coupon-db-onprem) | 9187 | `30187` | `k8s/monitoring/coupon-db-metrics.yaml` — 복제 지표: `cnpg_pg_replication_lag`·`_in_recovery`·`_is_wal_receiver_up` |
-| 쿠폰 앱 | 앱 확정 후 | `30800` (예정) | — |
-
-```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install kube-state-metrics prometheus-community/kube-state-metrics \
-  --version 9.1.0 -n monitoring --create-namespace \
-  --set service.type=NodePort --set service.nodePort=30080
-```
-
-- 확인은 `localhost`가 아니라 노드 IP나 Tailscale IP로 할 것 (이 k3s는 localhost NodePort를 받지 않음)
-- NodePort는 방화벽 trusted 영역(`tailscale0`)으로만 들어오고, 접근 가능한 기기는 `tailscale-acl.hujson` 3번 규칙으로 제한
+- **복구 엔진은 읽기 전용 계정**: database 네임스페이스의 Pod와 CNPG Cluster 조회만 허용합니다. 관리자 kubeconfig를 주지 않아 엔진이 탈취돼도 클러스터 전체가 넘어가지 않습니다(최소 권한).
+- **DB 승격 전 쓰기 차단 확인**: "AWS 지표가 안 보인다"는 AWS가 멈췄다는 증거가 아닙니다(네트워크만 끊겨도 같음). 양쪽이 동시에 쓰면 split-brain이 생기므로, AWS 쪽 Fencing 확인이나 관리자 승인을 거칩니다.
+- **비밀값**: `00-values.env`와 `secrets/`는 Git에서 제외하고, 토큰은 `read -rs`로 입력해 화면과 기록에 남기지 않습니다.
