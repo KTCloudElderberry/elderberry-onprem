@@ -41,6 +41,9 @@ spec:
         resources:
           requests: { memory: "128Mi", cpu: "100m" }
           limits:   { memory: "256Mi" }
+        lifecycle:
+          preStop:
+            sleep: { seconds: 15 }   # 종료 전 15초 대기: 같은 노드의 새 Pod가 준비될 때까지 계속 응답
 ---
 apiVersion: v1
 kind: Service

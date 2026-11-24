@@ -11,7 +11,7 @@
 #
 # Cloudflare 대시보드 > Tunnels > elderberry-onprem > 경로(게시된 애플리케이션):
 #   onprem.elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80  (온프렘 직접 확인용)
-#   coupon.elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80  (메인, AWS↔온프렘 전환 대상, 11/24)
+#   elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80  (메인 도메인. 장애 시 메인 레코드의 대상을 이 터널로 전환, 11/24)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
