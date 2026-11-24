@@ -33,7 +33,7 @@ AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대
 | `aws.elderberry-coupon.com` | AWS 직접 (AWS 담당 관리) | ALB | — |
 | `onprem.elderberry-coupon.com` | 온프렘 직접 확인 | 온프렘 터널 | — |
 
-- 터널 `elderberry-onprem`의 경로: `onprem.elderberry-coupon.com`, `elderberry-coupon.com` → `http://coupon-app.coupon.svc.cluster.local:80`
+- 터널 `elderberry-onprem`의 경로: `onprem.elderberry-coupon.com`, `elderberry-coupon.com` → `http://coupon.coupon.svc.cluster.local:8000`
 - Cloudflare SSL/TLS: Full (strict), Always Use HTTPS
 - `_aa2451f7…` CNAME(DNS only)은 ACM 인증서 자동 갱신용입니다. **삭제 금지.**
 
@@ -60,7 +60,7 @@ AWS(active)에 장애가 나면 쿠폰 서비스를 이어받는 **온프렘 대
 
 | 구성 요소 | 네임스페이스 | 개수 / 배치 | 파일 |
 |---|---|---|---|
-| 쿠폰 앱 `coupon-app` | `coupon` | 2 / 노드마다 1개 | `k8s/app/coupon-app.yaml` |
+| 쿠폰 앱 `coupon` | `coupon` | 2 / 노드마다 1개 | gitops `apps/coupon/overlays/onprem` (Argo CD `coupon-onprem`) |
 | Cloudflare 터널 커넥터 `cloudflared` | `coupon` | 2 / 노드마다 1개 | `05-cloudflared.yaml` |
 | CNPG replica `coupon-db-onprem` | `database` | 1 / onprem-cp 고정 (local-path) | `04-cnpg-replica.yaml` |
 | Prometheus Agent | `monitoring` | DaemonSet | `k8s/monitoring/prometheus-agent.yaml` |

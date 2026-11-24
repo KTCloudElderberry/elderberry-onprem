@@ -10,8 +10,8 @@
 #   kubectl apply -f 05-cloudflared.yaml
 #
 # Cloudflare 대시보드 > Tunnels > elderberry-onprem > 경로(게시된 애플리케이션):
-#   onprem.elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80  (온프렘 직접 확인용)
-#   elderberry-coupon.com → http://coupon-app.coupon.svc.cluster.local:80  (메인 도메인. 장애 시 메인 레코드의 대상을 이 터널로 전환, 11/24)
+#   onprem.elderberry-coupon.com → http://coupon.coupon.svc.cluster.local:8000  (온프렘 직접 확인용)
+#   elderberry-coupon.com → http://coupon.coupon.svc.cluster.local:8000  (메인 도메인. 장애 시 메인 레코드의 대상을 이 터널로 전환, 11/24)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,7 +25,7 @@ spec:
     metadata:
       labels: { app: cloudflared }
     spec:
-      # 노드마다 1개씩 (coupon-app과 같은 규칙)
+      # 노드마다 1개씩 (coupon 앱과 같은 규칙)
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
