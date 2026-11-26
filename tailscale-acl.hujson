@@ -1,73 +1,123 @@
 // Tailscale 관리 콘솔 > Access controls(JSON editor)에 넣을 정책 — 콘솔과 이 파일을 같은 내용으로 유지
 // 형식: grants (Tailscale 권장 형식)
 {
-  "tagOwners": {
-    "tag:onprem":       ["autogroup:admin"],
-    "tag:aws":          ["autogroup:admin"],
-    "tag:kt":           ["autogroup:admin"],
-    "tag:k8s-operator": [],
-    "tag:k8s":          ["tag:k8s-operator"],  // EKS Tailscale Operator가 만드는 프록시
-  },
+	// 그룹: 모든 서버 SSH가 필요한 사람만 admins에 넣기
+	"groups": {
+		"group:admins": ["rmwl1235@gmail.com", "heliosastra712@gmail.com"],
+		"group:ci":     ["leekh3063@gmail.com"],
+	},
 
-  // 서브넷 경로 자동 승인 (AWS 라우터 매일 재생성 대비)
-  "autoApprovers": {
-    "routes": {
-      "10.10.0.0/16":     ["tag:aws"],
-      "192.168.120.0/24": ["tag:onprem"],
-    },
-  },
+	"tagOwners": {
+		"tag:onprem":       ["autogroup:admin"],
+		"tag:aws":          ["autogroup:admin"],
+		"tag:kt":           ["autogroup:admin"],
+		"tag:control":      ["autogroup:admin"], // 추가: KT Control VM(복구 엔진)
+		"tag:k8s-operator": [],
+		"tag:k8s":          ["tag:k8s-operator"], // EKS Tailscale Operator가 만드는 프록시
+	},
 
-  "grants": [
-    // ⚠️ 구축 기간 임시: 전체 허용. 팀과 시간을 맞춰 제거하면 아래 규칙만 남음
-    {"src": ["*"], "dst": ["*"], "ip": ["*"]},
+	// 서브넷 경로 자동 승인 (AWS 라우터 매일 재생성 대비)
+	"autoApprovers": {
+		"routes": {
+			"10.10.0.0/16":     ["tag:aws"],
+			"192.168.120.0/24": ["tag:onprem"],
+		},
+	},
 
-    // 0) DB 복제(주 경로): 온프렘 Replica → AWS CNPG Primary (Tailscale 오퍼레이터 프록시)
-    {"src": ["tag:onprem"], "dst": ["tag:k8s"], "ip": ["tcp:5432"]},
+	"grants": [
+		// 지표 push: 온프렘·AWS Prometheus Agent → KT 모니터링 (remote_write)
+		{
+			"src": ["tag:onprem", "tag:aws"],
+			"dst": ["tag:kt"],
+			"ip":  ["tcp:9090"],
+		},
 
-    // 1) DB 복제(예비 경로): 온프렘 → AWS VPC 의 PostgreSQL (내부 NLB 등을 쓸 경우)
-    {"src": ["tag:onprem"], "dst": ["10.10.0.0/16"], "ip": ["tcp:5432"]},
+		// Jenkins VM SSH: CI 담당 → Jenkins VM(100.114.197.126)만. ping 확인용 icmp 포함
+		{
+			"src": ["group:ci"],
+			"dst": ["100.114.197.126"],
+			"ip":  ["tcp:22", "icmp:*"],
+		},
 
-    // 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (현재 미사용)
-    {"src": ["tag:aws"], "dst": ["192.168.120.0/24"], "ip": ["tcp:5432"]},
+		// 0) DB 복제(주 경로): 온프렘 Replica → AWS CNPG Primary (Tailscale 오퍼레이터 프록시)
+		{"src": ["tag:onprem"], "dst": ["tag:k8s"], "ip": ["tcp:5432"]},
 
-    // 3) KT → 온프렘: node_exporter(9100, blackbox-tunnel 점검), k3s API(6443, DB 승격)
-    //    11/24 Agent(push) 전환으로 NodePort 30080·30187·30800 제거
-    {"src": ["tag:kt"], "dst": ["tag:onprem"], "ip": ["tcp:9100", "tcp:6443"]},
-    {"src": ["tag:kt"], "dst": ["192.168.120.0/24"], "ip": ["tcp:80"]},  // Traefik 헬스체크 (ServiceLB 노드 IP)
+		// 1) DB 복제(예비 경로): 온프렘 → AWS VPC 의 PostgreSQL (내부 NLB 등을 쓸 경우)
+		{"src": ["tag:onprem"], "dst": ["10.10.0.0/16"], "ip": ["tcp:5432"]},
 
-    // 4) KT → AWS VPC 모니터링 (포트는 모니터링·AWS 담당과 맞춰 수정)
-    {"src": ["tag:kt"], "dst": ["10.10.0.0/16"], "ip": ["tcp:9100", "tcp:9090", "tcp:80", "tcp:443"]},
+		// 2) Failback 대비: AWS → 온프렘 LAN 의 PostgreSQL (현재 미사용)
+		{"src": ["tag:aws"], "dst": ["192.168.120.0/24"], "ip": ["tcp:5432"]},
 
-    // 5) 관리자 SSH: 팀원 계정 → 모든 서버 22
-    {"src": ["autogroup:member"], "dst": ["tag:onprem", "tag:aws", "tag:kt"], "ip": ["tcp:22"]},
+		// 3) KT → 온프렘: node_exporter(9100), kube-state-metrics(30080), CNPG 지표(30187), 쿠폰 앱(30800), k3s API(6443, DB 승격)
+		{
+			"src": ["tag:kt"],
+			"dst": ["tag:onprem"],
+			"ip":  ["tcp:9100", "tcp:30080", "tcp:30187", "tcp:30800", "tcp:6443"],
+		},
+		{"src": ["tag:kt"], "dst": ["192.168.120.0/24"], "ip": ["tcp:80"]}, // Traefik 헬스체크 (ServiceLB 노드 IP)
 
-    // 6) Prometheus Agent → KT Prometheus (remote_write, 11/24)
-    {"src": ["tag:onprem", "tag:aws"], "dst": ["tag:kt"], "ip": ["tcp:9090"]},
-  ],
+		// 추가: 6) 복구 엔진(Control VM) → 온프렘 k3s API만
+		{"src": ["tag:control"], "dst": ["tag:onprem"], "ip": ["tcp:6443"]},
 
-  // Tailscale SSH: 기본값 유지
-  "ssh": [
-    {
-      "action": "check",
-      "src":    ["autogroup:member"],
-      "dst":    ["autogroup:self"],
-      "users":  ["autogroup:nonroot", "root"],
-    },
-  ],
+		// 추가: 7) 복구 엔진(Control VM 100.74.91.57) → DB 사설 엔드포인트 (복제 상태 조회·승격 확인·쓰기 검증)
+		//    온프렘: onprem-k3s(100.76.143.125)의 NodePort 30432만 (w1·jenkins는 제외하려고 IP로 지정)
+		//    AWS: Tailscale 오퍼레이터 프록시 aws-coupon-db(tag:k8s) 5432
+		{"src": ["tag:control"], "dst": ["100.76.143.125"], "ip": ["tcp:30432"]},
+		{"src": ["tag:control"], "dst": ["tag:k8s"], "ip": ["tcp:5432"]},
 
-  // 저장 전 자체 검사 (전체 허용을 제거한 뒤 deny 검사도 추가할 것)
-  "tests": [
-    {
-      "src":    "tag:kt",
-      "accept": ["100.76.143.125:9100", "100.95.144.94:9100", "100.76.143.125:6443"],
-    },
-    {
-      "src":    "tag:onprem",
-      "accept": ["10.10.0.10:5432", "100.96.199.122:9090"],
-    },
-    {
-      "src":    "tag:aws",
-      "accept": ["100.96.199.122:9090"],
-    },
-  ],
+		// 4) KT → AWS VPC 모니터링 (포트는 모니터링·AWS 담당과 맞춰 수정)
+		{
+			"src": ["tag:kt"],
+			"dst": ["10.10.0.0/16"],
+			"ip":  ["tcp:9100", "tcp:9090", "tcp:80", "tcp:443"],
+		},
+
+		// 5) 관리자 SSH: admins 그룹만 모든 서버 22
+		{
+			"src": ["group:admins"],
+			"dst": ["tag:onprem", "tag:aws", "tag:kt"],
+			"ip":  ["tcp:22"],
+		},
+	],
+
+	// Tailscale SSH: 기본값 유지
+	"ssh": [
+		{
+			"action": "check",
+			"src":    ["autogroup:member"],
+			"dst":    ["autogroup:self"],
+			"users":  ["autogroup:nonroot", "root"],
+		},
+	],
+
+	// 저장 전 자체 검사
+	"tests": [
+		{
+			"src": "tag:kt",
+			"accept": [
+				"100.76.143.125:9100",
+				"100.76.143.125:30080",
+				"100.76.143.125:30187",
+				"100.76.143.125:6443",
+			],
+		},
+		{
+			"src": "tag:onprem",
+			// 모니터링 VM(100.96.199.122) 9090 push 확인
+			"accept": ["10.10.0.10:5432", "100.96.199.122:9090"],
+		},
+		// CI 담당: Jenkins 22번만 되고, onprem-cp 22번은 안 됨
+		{
+			"src":    "leekh3063@gmail.com",
+			"accept": ["100.114.197.126:22"],
+			"deny":   ["100.76.143.125:22"],
+		},
+		//  추가: Control VM은 온프렘 6443과 DB(온프렘 30432, AWS 5432)만 되고,
+		//        SSH(22)·노드 지표(9100)·w1의 30432는 안 됨
+		{
+			"src":    "tag:control",
+			"accept": ["100.76.143.125:6443", "100.76.143.125:30432", "tag:k8s:5432"],
+			"deny":   ["100.76.143.125:22", "100.76.143.125:9100", "100.95.144.94:30432"],
+		},
+	],
 }
