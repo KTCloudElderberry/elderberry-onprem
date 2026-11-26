@@ -1,0 +1,20 @@
+# 복구 엔진(Control VM, Tailscale 100.74.91.57) 전용 온프렘 DB 사설 엔드포인트
+# - Primary 파드만 선택 → CNPG 승격 후에도 같은 주소 유지
+# - 접근 제한은 Tailscale ACL(100.74.91.57 → tag:onprem tcp:30432)로 함
+apiVersion: v1
+kind: Service
+metadata:
+  name: coupon-db-onprem-external
+  namespace: database
+  labels:
+    app.kubernetes.io/part-of: recovery-engine
+spec:
+  type: NodePort
+  selector:
+    cnpg.io/cluster: coupon-db-onprem
+    cnpg.io/instanceRole: primary
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      nodePort: 30432
