@@ -9,6 +9,11 @@ spec:
   instances: 1                      # 노트북 VM 1대라 1개 (고가용성은 AWS 쪽이 담당)
   imageName: __PG_IMAGE__           # AWS status.image 와 태그까지 동일하게
 
+  # 복구 엔진이 Tailscale 이름으로 verify-full 접속할 수 있게 서버 인증서에 이름 추가
+  certificates:
+    serverAltDNSNames:
+      - onprem-k3s.tail9ff448.ts.net
+
   storage:
     storageClass: local-path        # k3s 기본 스토리지 (VM 디스크에 저장)
     size: 5Gi
