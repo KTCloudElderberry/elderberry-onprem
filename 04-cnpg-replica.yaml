@@ -7,6 +7,7 @@ metadata:
   namespace: database               # AWS와 같은 네임스페이스 이름
 spec:
   instances: 1                      # 노트북 VM 1대라 1개 (고가용성은 AWS 쪽이 담당)
+  smartShutdownTimeout: 10   # 승격 시 앱 연결 대기 180초 → 10초 (12/1 전환 테스트에서 3분 지연 확인)
   imageName: __PG_IMAGE__           # AWS status.image 와 태그까지 동일하게
 
   # 복구 엔진이 Tailscale 이름으로 verify-full 접속할 수 있게 서버 인증서에 이름 추가
